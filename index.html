@@ -358,7 +358,7 @@ textarea{resize:vertical;line-height:1.6;}
         </div>
         <div class="sbl">Team</div>
         <div class="nav" onclick="gp('announcements',this)"><span class="nav-ic">📢</span>Announcements<span class="nbadge amber b-ann"></span></div>
-        <div class="nav" onclick="gp('coffee',this)"><span class="nav-ic">☕</span>Coffee Rank</div>
+        <div class="nav" onclick="gp('leaderboard',this)"><span class="nav-ic">🏆</span>Leaderboard</div>
       </div>
       <div id="sb-manager" style="display:none">
         <div class="sbl">Dashboard</div>
@@ -378,7 +378,6 @@ textarea{resize:vertical;line-height:1.6;}
         <div class="sbl">Team</div>
         <div class="nav" onclick="gp('announcements',this)"><span class="nav-ic">📢</span>Announcements<span class="nbadge amber b-ann"></span></div>
         <div class="nav" onclick="gp('leaderboard',this)"><span class="nav-ic">🏆</span>Leaderboard</div>
-        <div class="nav" onclick="gp('coffee',this)"><span class="nav-ic">☕</span>Coffee Rank</div>
       </div>
       <div id="sb-exec" style="display:none">
         <div class="sbl">Executive</div>
@@ -395,7 +394,6 @@ textarea{resize:vertical;line-height:1.6;}
         <div class="sbl">Team</div>
         <div class="nav" onclick="gp('announcements',this)"><span class="nav-ic">📢</span>Announcements<span class="nbadge amber b-ann"></span></div>
         <div class="nav" onclick="gp('leaderboard',this)"><span class="nav-ic">🏆</span>Leaderboard</div>
-        <div class="nav" onclick="gp('coffee',this)"><span class="nav-ic">☕</span>Coffee Rank</div>
         <div class="sbl">Tasks</div>
         <div class="nav" onclick="gp('exec-tasks',this)"><span class="nav-ic">🗂</span>Tasks<span class="nbadge" id="b-exec-tasks">0</span></div>
         <div class="sbl">Reports</div>
@@ -778,8 +776,7 @@ textarea{resize:vertical;line-height:1.6;}
       <!-- LEADERBOARD (all roles) -->
       <div class="page" id="page-leaderboard">
         <div class="ph">
-          <div><div class="pt">Leaderboard</div><p class="ps">Monthly ranking across attendance, entry compliance and management score.</p></div>
-          <input type="month" id="lb-month" style="width:auto" onchange="loadLeaderboard()"/>
+          <div><div class="pt">Leaderboard</div><p class="ps">Weekly ranking by check-in time. Come in early, stay out of the danger zone, and don't be the one buying drinks.</p></div>
         </div>
         <div id="lb-wrap"></div>
       </div>
@@ -936,7 +933,7 @@ async function api(action, data={}) {
 // The app is served from GitHub Pages; a new deploy just changes the files.
 // Poll a tiny version file and offer a one-tap refresh when it changes, so
 // nobody has to know about cache-clearing rituals.
-const APP_VERSION='v49';
+const APP_VERSION='v50';
 // Dismissed for this session only — reloading is what applies the update
 // anyway, so there is nothing to remember beyond the current page life.
 let updateDeferred=false;
@@ -1615,7 +1612,7 @@ function gp(id,el){
     'exec-hr':renderHrAccess,
     'exec-leave':renderStaffLeave,
     'announcements':renderAnnouncements,
-    'leaderboard':loadLeaderboard,
+    'leaderboard':()=>renderCoffee('lb-wrap'),
     'coffee':renderCoffee,
   };
   if(r[id])r[id]();
@@ -3822,6 +3819,7 @@ function lbBar(label,val,color){
 // ============================================================
 const COFFEE_START='2026-11-30'; // week of 30 Nov = warm-up week: decides who buys in week of 7 Dec
 const COFFEE_BASE=9*60+30, COFFEE_DANGER=10*60;
+const COFFEE_EXCLUDE=/jasim|kashish/i; // left Krew — not ranked
 function cfAddDays(d,n){const t=new Date(d+'T00:00:00Z');t.setUTCDate(t.getUTCDate()+n);return t.toISOString().slice(0,10);}
 function cfMins(t){const m=String(t||'').match(/^(\d{1,2}):(\d{2})/);return m?(+m[1])*60+(+m[2]):null;}
 function cfFmt(m){return pad(Math.floor(m/60))+':'+pad(m%60);}
@@ -3830,7 +3828,7 @@ function coffeeWeek(ws){
   const we=cfAddDays(ws,6), by={};
   (DB.attendance||[]).forEach(a=>{
     const d=String(a.date||''), m=cfMins(a.checkIn);
-    if(d<ws||d>we||m===null||!a.staffId)return;
+    if(d<ws||d>we||m===null||!a.staffId||COFFEE_EXCLUDE.test(String(a.staffName||'')))return;
     const k=String(a.staffId);
     (by[k]=by[k]||{staffId:k,name:a.staffName||'',ins:[]}).ins.push(m);
   });
@@ -3871,8 +3869,8 @@ function cfMeter(w,me){
       <div style="display:flex;flex-wrap:wrap;gap:6px">${who.map(r=>`<span style="background:rgba(255,255,255,.75);color:#1d2939;border-radius:14px;padding:3px 10px;font-size:12px;font-weight:${r.staffId===me?800:600}">${escapeHtml(String(r.name).split(' ')[0])}${r.staffId===me?' (you)':''}</span>`).join('')||'<span style="font-size:11px;opacity:.6">nobody… yet</span>'}</div>
     </div>`;}).join('')}</div>`;
 }
-function renderCoffee(){
-  const el=document.getElementById('coffee-wrap');if(!el)return;
+function renderCoffee(target){
+  const el=document.getElementById(target||'coffee-wrap');if(!el)return;
   const today=todayStr();
   if(today<'2026-12-07'){el.innerHTML=`<div class="card"><p style="font-size:13px;color:var(--ink3)">Coffee Rank starts on Monday 7 Dec 2026.</p></div>`;return;}
   const idx=Math.floor((new Date(today+'T00:00:00Z')-new Date(COFFEE_START+'T00:00:00Z'))/(7*864e5));
