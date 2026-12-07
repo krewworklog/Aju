@@ -936,7 +936,7 @@ async function api(action, data={}) {
 // The app is served from GitHub Pages; a new deploy just changes the files.
 // Poll a tiny version file and offer a one-tap refresh when it changes, so
 // nobody has to know about cache-clearing rituals.
-const APP_VERSION='v48';
+const APP_VERSION='v49';
 // Dismissed for this session only — reloading is what applies the update
 // anyway, so there is nothing to remember beyond the current page life.
 let updateDeferred=false;
@@ -3820,7 +3820,7 @@ function lbBar(label,val,color){
 //   lowest-ranked person in danger buys drinks for all staff the
 //   following week; if nobody is in danger, Aju pays.
 // ============================================================
-const COFFEE_START='2026-12-07';
+const COFFEE_START='2026-11-30'; // week of 30 Nov = warm-up week: decides who buys in week of 7 Dec
 const COFFEE_BASE=9*60+30, COFFEE_DANGER=10*60;
 function cfAddDays(d,n){const t=new Date(d+'T00:00:00Z');t.setUTCDate(t.getUTCDate()+n);return t.toISOString().slice(0,10);}
 function cfMins(t){const m=String(t||'').match(/^(\d{1,2}):(\d{2})/);return m?(+m[1])*60+(+m[2]):null;}
@@ -3846,32 +3846,55 @@ function coffeeWeek(ws){
 }
 function cfVerdict(w,future){
   if(!w.rows.length)return 'No check-ins yet.';
-  const who=w.payer?`<strong>${escapeHtml(w.payer.name)}</strong> ${future?'is set to buy':'buys'} drinks for all staff`:`Everyone ${future?'is':'was'} safe — <strong>Aju</strong> ${future?'pays':'paid'} for drinks`;
-  return who;
+  if(w.payer)return future?`💸 <strong>${escapeHtml(w.payer.name)}</strong> is currently on coffee duty for next week`:`🏆 <strong>${escapeHtml(w.payer.name)}</strong> is the official loser — drinks for everyone are on them ☕`;
+  return future?`😇 Everyone's safe — <strong>Aju</strong> is paying for next week's drinks`:`😇 Everyone was safe — <strong>Aju</strong> paid for drinks`;
+}
+const CF_ZONES=[
+  {max:9*60+15, name:'Early Bird Legend', ic:'🦅', bg:'#dcfae6', fg:'#067647', note:'Office keys? Basically yours.'},
+  {max:9*60+30, name:'Chill Zone', ic:'😎', bg:'#e0f2fe', fg:'#026aa2', note:'Cool, calm, caffeinated.'},
+  {max:9*60+45, name:'Cutting It Close', ic:'🙂', bg:'#fef7c3', fg:'#a15c07', note:'Fine… for now.'},
+  {max:10*60,   name:'Sweat Zone', ic:'😬', bg:'#fdead7', fg:'#b93815', note:'One red light from disaster.'},
+  {max:10*60+30,name:'DANGER ZONE', ic:'🔥', bg:'#fde2e1', fg:'#b42318', note:'Wallet warming up.'},
+  {max:1e9,     name:'Coffee Sponsor', ic:'💸', bg:'#3b0a0a', fg:'#ffd7d5', note:'Thanks in advance for the lattes.'}
+];
+function cfZone(m){return CF_ZONES.find(z=>m<=z.max);}
+function cfZoneTag(m){const z=cfZone(m);return `<span class="tag" style="background:${z.bg};color:${z.fg}" title="${z.note}">${z.ic} ${z.name}</span>`;}
+function cfMeter(w,me){
+  if(!w.rows.length)return '';
+  return `<div style="display:flex;flex-direction:column;gap:6px;margin:4px 0 14px">${CF_ZONES.map(z=>{
+    const who=w.rows.filter(r=>cfZone(r.latest)===z);
+    const lo=CF_ZONES.indexOf(z)?cfFmt(CF_ZONES[CF_ZONES.indexOf(z)-1].max+1):'';
+    const range=z.max>=1e9?'after 10:30':(lo?lo+'–':'by ')+cfFmt(z.max);
+    return `<div style="display:flex;align-items:center;gap:10px;background:${z.bg};color:${z.fg};border-radius:10px;padding:8px 12px">
+      <div style="font-size:20px;width:26px;text-align:center">${z.ic}</div>
+      <div style="min-width:150px"><div style="font-weight:800;font-size:13px">${z.name}</div><div style="font-size:10px;opacity:.8">${range} · ${z.note}</div></div>
+      <div style="display:flex;flex-wrap:wrap;gap:6px">${who.map(r=>`<span style="background:rgba(255,255,255,.75);color:#1d2939;border-radius:14px;padding:3px 10px;font-size:12px;font-weight:${r.staffId===me?800:600}">${escapeHtml(String(r.name).split(' ')[0])}${r.staffId===me?' (you)':''}</span>`).join('')||'<span style="font-size:11px;opacity:.6">nobody… yet</span>'}</div>
+    </div>`;}).join('')}</div>`;
 }
 function renderCoffee(){
   const el=document.getElementById('coffee-wrap');if(!el)return;
   const today=todayStr();
-  if(today<COFFEE_START){el.innerHTML=`<div class="card"><p style="font-size:13px;color:var(--ink3)">Coffee Rank starts on Monday 7 Dec 2026.</p></div>`;return;}
+  if(today<'2026-12-07'){el.innerHTML=`<div class="card"><p style="font-size:13px;color:var(--ink3)">Coffee Rank starts on Monday 7 Dec 2026.</p></div>`;return;}
   const idx=Math.floor((new Date(today+'T00:00:00Z')-new Date(COFFEE_START+'T00:00:00Z'))/(7*864e5));
   const curWs=cfAddDays(COFFEE_START,idx*7);
   const cur=coffeeWeek(curWs);
   const me=session&&session.user?String(session.user.id):'';
   const scoreTxt=s=>(s>0?'+':'')+s+' min';
-  const table=w=>w.rows.length?`<table class="stbl"><thead><tr><th>#</th><th>Staff</th><th>Days</th><th>Score</th><th>Latest in</th><th>Zone</th></tr></thead><tbody>
-    ${w.rows.map(r=>`<tr${r.staffId===me?' style="background:var(--s2);font-weight:700"':''}><td>${r.rank}</td><td>${escapeHtml(r.name)}${r.staffId===me?' (you)':''}</td><td>${r.days}</td><td>${scoreTxt(r.score)}</td><td>${cfFmt(r.latest)}</td><td>${r.danger?'<span class="tag" style="background:#fde2e1;color:#b42318">DANGER</span>':'<span class="tag" style="background:#dcfae6;color:#067647">Safe</span>'}</td></tr>`).join('')}
+  const table=w=>w.rows.length?`<table class="stbl"><thead><tr><th>#</th><th>Staff</th><th>Days</th><th>Score</th><th>Latest in</th><th>Zone (worst day)</th></tr></thead><tbody>
+    ${w.rows.map(r=>`<tr${r.staffId===me?' style="background:var(--s2);font-weight:700"':''}><td>${r.rank}</td><td>${escapeHtml(r.name)}${r.staffId===me?' (you)':''}</td><td>${r.days}</td><td>${scoreTxt(r.score)}</td><td>${cfFmt(r.latest)}</td><td>${cfZoneTag(r.latest)}</td></tr>`).join('')}
   </tbody></table>`:'<p style="font-size:13px;color:var(--ink3)">No check-ins yet this week.</p>';
   let buyer='';
-  if(idx>0){const prev=coffeeWeek(cfAddDays(curWs,-7));buyer=`<div class="card"><div class="ct">☕ Buying drinks this week</div><p style="font-size:15px;margin:6px 0 0">${cfVerdict(prev,false)}</p><p style="font-size:11px;color:var(--ink3);margin-top:6px">Based on last week (${cfLabel(prev.ws)}).</p></div>`;}
+  if(idx>0){const prev=coffeeWeek(cfAddDays(curWs,-7));buyer=`<div class="card" style="border:2px solid #f79009;background:linear-gradient(135deg,#fffaeb,#fff)"><div class="ct">☕ This week's coffee is on…</div><p style="font-size:17px;margin:8px 0 0">${cfVerdict(prev,false)}</p>${prev.payer?`<p style="font-size:12px;color:var(--ink2);margin-top:6px">Worst check-in last week: <strong>${cfFmt(prev.payer.latest)}</strong> · Score ${prev.payer.score} min. Order wisely, team. 😏</p>`:''}<p style="font-size:11px;color:var(--ink3);margin-top:6px">Based on last week (${cfLabel(prev.ws)}).</p></div>`;}
   else buyer=`<div class="card"><div class="ct">☕ First week</div><p style="font-size:13px;margin:6px 0 0">This week's ranking decides who buys drinks for everyone next week.</p></div>`;
   let hist='';
   if(idx>1){const ws=[];for(let i=idx-1;i>=0&&ws.length<8;i--)ws.push(cfAddDays(COFFEE_START,i*7));
     hist=`<div class="card"><div class="ct">Past weeks</div><table class="stbl"><thead><tr><th>Week</th><th>Result</th></tr></thead><tbody>${ws.map(w=>{const r=coffeeWeek(w);return `<tr><td>${cfLabel(w)}</td><td>${cfVerdict(r,false)}</td></tr>`;}).join('')}</tbody></table></div>`;}
   el.innerHTML=buyer+`<div class="card"><div class="ct">This week · ${cfLabel(curWs)} (live)</div>
-    <p style="font-size:13px;margin:6px 0 12px">${cfVerdict(cur,true)} next week, if it stays like this.</p>${table(cur)}</div>`+hist+
+    <p style="font-size:13px;margin:6px 0 12px">${cfVerdict(cur,true)}, if it stays like this.</p>${cfMeter(cur,me)}${table(cur)}</div>`+hist+
     `<div class="card"><div class="ct">Rules</div><p style="font-size:12px;color:var(--ink2);line-height:1.7;margin:6px 0 0">
     <strong>Score</strong> = minutes before 9:30 am, averaged over the days you checked in (9:20 = +10, 9:45 = −15). Higher is better. Check-out time doesn't count.<br>
-    <strong>Danger zone</strong> = checking in after 10:00 am on any day that week.<br>
+    <strong>Zones</strong> go by your latest check-in of the week: 🦅 by 9:15 · 😎 by 9:30 · 🙂 by 9:45 · 😬 by 10:00 · 🔥 after 10:00 · 💸 after 10:30.<br>
+    <strong>Danger zone</strong> = checking in after 10:00 am on any day that week (🔥 or 💸).<br>
     The <strong>lowest-ranked person in the danger zone</strong> buys a drink from a café for all staff the next week. If nobody enters the danger zone, the ranking still stands and Aju pays.</p></div>`;
 }
 
