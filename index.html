@@ -358,6 +358,7 @@ textarea{resize:vertical;line-height:1.6;}
         </div>
         <div class="sbl">Team</div>
         <div class="nav" onclick="gp('announcements',this)"><span class="nav-ic">📢</span>Announcements<span class="nbadge amber b-ann"></span></div>
+        <div class="nav" onclick="gp('coffee',this)"><span class="nav-ic">☕</span>Coffee Rank</div>
       </div>
       <div id="sb-manager" style="display:none">
         <div class="sbl">Dashboard</div>
@@ -377,6 +378,7 @@ textarea{resize:vertical;line-height:1.6;}
         <div class="sbl">Team</div>
         <div class="nav" onclick="gp('announcements',this)"><span class="nav-ic">📢</span>Announcements<span class="nbadge amber b-ann"></span></div>
         <div class="nav" onclick="gp('leaderboard',this)"><span class="nav-ic">🏆</span>Leaderboard</div>
+        <div class="nav" onclick="gp('coffee',this)"><span class="nav-ic">☕</span>Coffee Rank</div>
       </div>
       <div id="sb-exec" style="display:none">
         <div class="sbl">Executive</div>
@@ -393,6 +395,7 @@ textarea{resize:vertical;line-height:1.6;}
         <div class="sbl">Team</div>
         <div class="nav" onclick="gp('announcements',this)"><span class="nav-ic">📢</span>Announcements<span class="nbadge amber b-ann"></span></div>
         <div class="nav" onclick="gp('leaderboard',this)"><span class="nav-ic">🏆</span>Leaderboard</div>
+        <div class="nav" onclick="gp('coffee',this)"><span class="nav-ic">☕</span>Coffee Rank</div>
         <div class="sbl">Tasks</div>
         <div class="nav" onclick="gp('exec-tasks',this)"><span class="nav-ic">🗂</span>Tasks<span class="nbadge" id="b-exec-tasks">0</span></div>
         <div class="sbl">Reports</div>
@@ -766,6 +769,12 @@ textarea{resize:vertical;line-height:1.6;}
         <div id="ann-wrap"></div>
       </div>
 
+      <!-- COFFEE RANK (all roles) -->
+      <div class="page" id="page-coffee">
+        <div class="ph"><div><div class="pt">Coffee Rank</div><p class="ps">Weekly ranking by check-in time. Come in early, stay out of the danger zone, and don't be the one buying drinks.</p></div></div>
+        <div id="coffee-wrap"></div>
+      </div>
+
       <!-- LEADERBOARD (all roles) -->
       <div class="page" id="page-leaderboard">
         <div class="ph">
@@ -927,7 +936,7 @@ async function api(action, data={}) {
 // The app is served from GitHub Pages; a new deploy just changes the files.
 // Poll a tiny version file and offer a one-tap refresh when it changes, so
 // nobody has to know about cache-clearing rituals.
-const APP_VERSION='v47';
+const APP_VERSION='v48';
 // Dismissed for this session only — reloading is what applies the update
 // anyway, so there is nothing to remember beyond the current page life.
 let updateDeferred=false;
@@ -1607,6 +1616,7 @@ function gp(id,el){
     'exec-leave':renderStaffLeave,
     'announcements':renderAnnouncements,
     'leaderboard':loadLeaderboard,
+    'coffee':renderCoffee,
   };
   if(r[id])r[id]();
 }
@@ -3801,6 +3811,68 @@ function lbBar(label,val,color){
     <div style="height:5px;background:var(--s2);border-radius:3px;overflow:hidden">
       <div style="height:100%;width:${v}%;background:${color}"></div></div>
   </div>`;
+}
+
+// ============================================================
+// v48: COFFEE RANK — weekly check-in ranking (from Mon 7 Dec 2026)
+//   score  = minutes before 9:30, averaged over days checked in
+//   danger = any check-in after 10:00 that week
+//   lowest-ranked person in danger buys drinks for all staff the
+//   following week; if nobody is in danger, Aju pays.
+// ============================================================
+const COFFEE_START='2026-12-07';
+const COFFEE_BASE=9*60+30, COFFEE_DANGER=10*60;
+function cfAddDays(d,n){const t=new Date(d+'T00:00:00Z');t.setUTCDate(t.getUTCDate()+n);return t.toISOString().slice(0,10);}
+function cfMins(t){const m=String(t||'').match(/^(\d{1,2}):(\d{2})/);return m?(+m[1])*60+(+m[2]):null;}
+function cfFmt(m){return pad(Math.floor(m/60))+':'+pad(m%60);}
+function cfLabel(ws){const o={day:'numeric',month:'short',timeZone:'UTC'};const a=new Date(ws+'T00:00:00Z'),b=new Date(cfAddDays(ws,6)+'T00:00:00Z');return a.toLocaleDateString('en-GB',o)+' – '+b.toLocaleDateString('en-GB',o);}
+function coffeeWeek(ws){
+  const we=cfAddDays(ws,6), by={};
+  (DB.attendance||[]).forEach(a=>{
+    const d=String(a.date||''), m=cfMins(a.checkIn);
+    if(d<ws||d>we||m===null||!a.staffId)return;
+    const k=String(a.staffId);
+    (by[k]=by[k]||{staffId:k,name:a.staffName||'',ins:[]}).ins.push(m);
+  });
+  const rows=Object.values(by).map(r=>{
+    const avg=r.ins.reduce((x,m)=>x+(COFFEE_BASE-m),0)/r.ins.length;
+    const latest=Math.max(...r.ins);
+    return {...r,days:r.ins.length,score:Math.round(avg*10)/10,latest,danger:latest>COFFEE_DANGER};
+  }).sort((a,b)=>b.score-a.score||a.latest-b.latest);
+  rows.forEach((r,i)=>r.rank=i+1);
+  const inDanger=rows.filter(r=>r.danger);
+  const payer=inDanger.length?inDanger[inDanger.length-1]:null;
+  return {ws,we,rows,payer,last:rows[rows.length-1]||null};
+}
+function cfVerdict(w,future){
+  if(!w.rows.length)return 'No check-ins yet.';
+  const who=w.payer?`<strong>${escapeHtml(w.payer.name)}</strong> ${future?'is set to buy':'buys'} drinks for all staff`:`Everyone ${future?'is':'was'} safe — <strong>Aju</strong> ${future?'pays':'paid'} for drinks`;
+  return who;
+}
+function renderCoffee(){
+  const el=document.getElementById('coffee-wrap');if(!el)return;
+  const today=todayStr();
+  if(today<COFFEE_START){el.innerHTML=`<div class="card"><p style="font-size:13px;color:var(--ink3)">Coffee Rank starts on Monday 7 Dec 2026.</p></div>`;return;}
+  const idx=Math.floor((new Date(today+'T00:00:00Z')-new Date(COFFEE_START+'T00:00:00Z'))/(7*864e5));
+  const curWs=cfAddDays(COFFEE_START,idx*7);
+  const cur=coffeeWeek(curWs);
+  const me=session&&session.user?String(session.user.id):'';
+  const scoreTxt=s=>(s>0?'+':'')+s+' min';
+  const table=w=>w.rows.length?`<table class="stbl"><thead><tr><th>#</th><th>Staff</th><th>Days</th><th>Score</th><th>Latest in</th><th>Zone</th></tr></thead><tbody>
+    ${w.rows.map(r=>`<tr${r.staffId===me?' style="background:var(--s2);font-weight:700"':''}><td>${r.rank}</td><td>${escapeHtml(r.name)}${r.staffId===me?' (you)':''}</td><td>${r.days}</td><td>${scoreTxt(r.score)}</td><td>${cfFmt(r.latest)}</td><td>${r.danger?'<span class="tag" style="background:#fde2e1;color:#b42318">DANGER</span>':'<span class="tag" style="background:#dcfae6;color:#067647">Safe</span>'}</td></tr>`).join('')}
+  </tbody></table>`:'<p style="font-size:13px;color:var(--ink3)">No check-ins yet this week.</p>';
+  let buyer='';
+  if(idx>0){const prev=coffeeWeek(cfAddDays(curWs,-7));buyer=`<div class="card"><div class="ct">☕ Buying drinks this week</div><p style="font-size:15px;margin:6px 0 0">${cfVerdict(prev,false)}</p><p style="font-size:11px;color:var(--ink3);margin-top:6px">Based on last week (${cfLabel(prev.ws)}).</p></div>`;}
+  else buyer=`<div class="card"><div class="ct">☕ First week</div><p style="font-size:13px;margin:6px 0 0">This week's ranking decides who buys drinks for everyone next week.</p></div>`;
+  let hist='';
+  if(idx>1){const ws=[];for(let i=idx-1;i>=0&&ws.length<8;i--)ws.push(cfAddDays(COFFEE_START,i*7));
+    hist=`<div class="card"><div class="ct">Past weeks</div><table class="stbl"><thead><tr><th>Week</th><th>Result</th></tr></thead><tbody>${ws.map(w=>{const r=coffeeWeek(w);return `<tr><td>${cfLabel(w)}</td><td>${cfVerdict(r,false)}</td></tr>`;}).join('')}</tbody></table></div>`;}
+  el.innerHTML=buyer+`<div class="card"><div class="ct">This week · ${cfLabel(curWs)} (live)</div>
+    <p style="font-size:13px;margin:6px 0 12px">${cfVerdict(cur,true)} next week, if it stays like this.</p>${table(cur)}</div>`+hist+
+    `<div class="card"><div class="ct">Rules</div><p style="font-size:12px;color:var(--ink2);line-height:1.7;margin:6px 0 0">
+    <strong>Score</strong> = minutes before 9:30 am, averaged over the days you checked in (9:20 = +10, 9:45 = −15). Higher is better. Check-out time doesn't count.<br>
+    <strong>Danger zone</strong> = checking in after 10:00 am on any day that week.<br>
+    The <strong>lowest-ranked person in the danger zone</strong> buys a drink from a café for all staff the next week. If nobody enters the danger zone, the ranking still stands and Aju pays.</p></div>`;
 }
 
 function renderLeaderboard(){
